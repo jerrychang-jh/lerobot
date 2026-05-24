@@ -138,30 +138,40 @@ class PushtEnv(EnvConfig):
     render_mode: str = "rgb_array"
     visualization_width: int = 384
     visualization_height: int = 384
-    observation_height: int = 384
-    observation_width: int = 384
+    observation_height: int = 96
+    observation_width: int = 96
     features: dict[str, PolicyFeature] = field(
         default_factory=lambda: {
             ACTION: PolicyFeature(type=FeatureType.ACTION, shape=(2,)),
-            "agent_pos": PolicyFeature(type=FeatureType.STATE, shape=(2,)),
         }
     )
     features_map: dict[str, str] = field(
         default_factory=lambda: {
             ACTION: ACTION,
             "agent_pos": OBS_STATE,
+            "state": OBS_STATE,
             "environment_state": OBS_ENV_STATE,
             "pixels": OBS_IMAGE,
         }
     )
 
     def __post_init__(self):
-        if self.obs_type == "pixels_agent_pos":
+        if self.obs_type == "pixels":
+            self.features["pixels"] = PolicyFeature(
+                type=FeatureType.VISUAL, shape=(self.observation_height, self.observation_width, 3)
+            )
+        elif self.obs_type == "pixels_agent_pos":
+            self.features["agent_pos"] = PolicyFeature(type=FeatureType.STATE, shape=(2,))
             self.features["pixels"] = PolicyFeature(
                 type=FeatureType.VISUAL, shape=(self.observation_height, self.observation_width, 3)
             )
         elif self.obs_type == "environment_state_agent_pos":
+            self.features["agent_pos"] = PolicyFeature(type=FeatureType.STATE, shape=(2,))
             self.features["environment_state"] = PolicyFeature(type=FeatureType.ENV, shape=(16,))
+        elif self.obs_type == "state":
+            self.features["state"] = PolicyFeature(type=FeatureType.STATE, shape=(5,))
+        else:
+            raise ValueError(f"Unsupported obs_type: {self.obs_type}")
 
     @property
     def gym_kwargs(self) -> dict:

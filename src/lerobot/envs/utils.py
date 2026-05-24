@@ -46,7 +46,35 @@ def _convert_nested_dict(d):
     return result
 
 
-def preprocess_observation(observations: dict[str, np.ndarray]) -> dict[str, Tensor]:
+def _preprocess_pixels(pixels: np.ndarray) -> Tensor:
+    img_tensor = torch.from_numpy(pixels)
+
+    # When preprocessing observations in a non-vectorized environment, we need to add a batch dimension.
+    # This is the case for human-in-the-loop RL where there is only one environment.
+    if img_tensor.ndim == 3:
+        img_tensor = img_tensor.unsqueeze(0)
+    # sanity check that images are channel last
+    _, h, w, c = img_tensor.shape
+    assert c < h and c < w, f"expect channel last images, but instead got {img_tensor.shape=}"
+
+    # sanity check that images are uint8
+    assert img_tensor.dtype == torch.uint8, f"expect torch.uint8, but instead {img_tensor.dtype=}"
+
+    # convert to channel first of type float32 in range [0,1]
+    img_tensor = einops.rearrange(img_tensor, "b h w c -> b c h w").contiguous()
+    img_tensor = img_tensor.type(torch.float32)
+    img_tensor /= 255
+    return img_tensor
+
+
+def _preprocess_state(state: np.ndarray) -> Tensor:
+    state_tensor = torch.from_numpy(state).float()
+    if state_tensor.dim() == 1:
+        state_tensor = state_tensor.unsqueeze(0)
+    return state_tensor
+
+
+def preprocess_observation(observations: dict[str, np.ndarray] | np.ndarray) -> dict[str, Tensor]:
     # TODO(jadechoghari, imstevenpmwork): refactor this to use features from the environment (no hardcoding)
     """Convert environment observation to LeRobot format observation.
     Args:
@@ -56,6 +84,14 @@ def preprocess_observation(observations: dict[str, np.ndarray]) -> dict[str, Ten
     """
     # map to expected inputs for the policy
     return_observations = {}
+
+    if isinstance(observations, np.ndarray):
+        if observations.ndim >= 3 and observations.shape[-1] in (1, 3, 4):
+            return_observations[OBS_IMAGE] = _preprocess_pixels(observations)
+        else:
+            return_observations[OBS_STATE] = _preprocess_state(observations)
+        return return_observations
+
     if "pixels" in observations:
         if isinstance(observations["pixels"], dict):
             imgs = {f"{OBS_IMAGES}.{key}": img for key, img in observations["pixels"].items()}
@@ -63,39 +99,13 @@ def preprocess_observation(observations: dict[str, np.ndarray]) -> dict[str, Ten
             imgs = {OBS_IMAGE: observations["pixels"]}
 
         for imgkey, img in imgs.items():
-            # TODO(aliberts, rcadene): use transforms.ToTensor()?
-            img_tensor = torch.from_numpy(img)
-
-            # When preprocessing observations in a non-vectorized environment, we need to add a batch dimension.
-            # This is the case for human-in-the-loop RL where there is only one environment.
-            if img_tensor.ndim == 3:
-                img_tensor = img_tensor.unsqueeze(0)
-            # sanity check that images are channel last
-            _, h, w, c = img_tensor.shape
-            assert c < h and c < w, f"expect channel last images, but instead got {img_tensor.shape=}"
-
-            # sanity check that images are uint8
-            assert img_tensor.dtype == torch.uint8, f"expect torch.uint8, but instead {img_tensor.dtype=}"
-
-            # convert to channel first of type float32 in range [0,1]
-            img_tensor = einops.rearrange(img_tensor, "b h w c -> b c h w").contiguous()
-            img_tensor = img_tensor.type(torch.float32)
-            img_tensor /= 255
-
-            return_observations[imgkey] = img_tensor
+            return_observations[imgkey] = _preprocess_pixels(img)
 
     if "environment_state" in observations:
-        env_state = torch.from_numpy(observations["environment_state"]).float()
-        if env_state.dim() == 1:
-            env_state = env_state.unsqueeze(0)
-
-        return_observations[OBS_ENV_STATE] = env_state
+        return_observations[OBS_ENV_STATE] = _preprocess_state(observations["environment_state"])
 
     if "agent_pos" in observations:
-        agent_pos = torch.from_numpy(observations["agent_pos"]).float()
-        if agent_pos.dim() == 1:
-            agent_pos = agent_pos.unsqueeze(0)
-        return_observations[OBS_STATE] = agent_pos
+        return_observations[OBS_STATE] = _preprocess_state(observations["agent_pos"])
 
     if "robot_state" in observations:
         return_observations[f"{OBS_STR}.robot_state"] = _convert_nested_dict(observations["robot_state"])

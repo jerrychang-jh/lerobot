@@ -57,6 +57,8 @@ class RunningQuantileStats:
             batch: An array where all dimensions except the last are batch dimensions.
         """
         batch = batch.reshape(-1, batch.shape[-1])
+        if batch.dtype.kind in ("u", "i"):
+            batch = batch.astype(np.float64)
         num_elements, vector_length = batch.shape
 
         if self._count == 0:
